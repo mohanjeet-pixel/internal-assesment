@@ -95,7 +95,7 @@ ROUNDS = [
 ]
 # PLACEHOLDER timings and counts: confirm with HR. q_count 0 = every active question of the section.
 STAGE_DEFAULTS = {
-    "aptitude": {"duration_min": 20, "q_count": 0},
+    "aptitude": {"duration_min": 20, "q_count": 25},  # 25 drawn at random from the Aptitude bank (26)
     "mindset": {"duration_min": 10, "q_count": 0},
     "gk": {"duration_min": 15, "q_count": 0},
     "mechanical": {"duration_min": 30, "q_count": 0},

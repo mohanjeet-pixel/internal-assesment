@@ -102,6 +102,7 @@ def start(c, em, token, **kw):
 
 
 KEYS = {q["qid"]: q["answer"] for q in question_bank.build_bank()}
+APT_Q = backend.STAGE_DEFAULTS["aptitude"]["q_count"]  # Aptitude questions per candidate (25 of 26)
 
 
 def answer_all(qs, right=True):
@@ -175,7 +176,7 @@ def test_four_tests_any_order_then_thank_you(env):
     submit(c, em, t, answer_all(te["questions"]))
 
     a = start(c, em, t, round="aptitude")
-    assert a["stage"]["name"] == "Aptitude" and len(a["questions"]) == len(question_bank.APTITUDE)
+    assert a["stage"]["name"] == "Aptitude" and len(a["questions"]) == APT_Q
     ans = answer_all(a["questions"])
     assert api(c, {"action": "save", "email": em, "token": t, "answers": ans, "violations": 1,
                    "events": [{"t": 1, "type": "tab_hidden", "d": "x"}]})["ok"]
@@ -194,8 +195,8 @@ def test_four_tests_any_order_then_thank_you(env):
     assert cand["status"] == "submitted" and cand["violations"] == 1 and "stage_results" not in cand
     assert sorted(x["name"] for x in cand["stages"]) == ["Aptitude", "Engineering GK Quiz", "Mechanical", "Mindset Quiz"]
     assert cand["mindset_score"] == 30 and cand["mindset_result"] == "Fixed Mindset with some Growth ideas"
-    assert cand["max_score"] == len(question_bank.APTITUDE) + 25 + 25  # Mindset has no marks and is left out of the score
-    assert len(json.loads(cand["answers"])) == len(question_bank.APTITUDE) + 20 + 25 + 25 and len(json.loads(cand["paper"])) == len(question_bank.APTITUDE) + 20 + 25 + 25
+    assert cand["max_score"] == APT_Q + 25 + 25  # Mindset has no marks and is left out of the score
+    assert len(json.loads(cand["answers"])) == APT_Q + 20 + 25 + 25 and len(json.loads(cand["paper"])) == APT_Q + 20 + 25 + 25
     assert {"login", "start_stage", "submit_stage", "resume"} <= {a["action"] for a in api(
         c, {"action": "admin_data", "token": tok})["audit"]}
     assert api(c, {"action": "admin_reset_candidate", "token": tok, "target": em, "reason": "t"})["ok"]
@@ -309,7 +310,7 @@ def test_admin_settings_form_keys_and_scorecard_paper(env):
             assert len(x["questions"]) == 10 and 11 * 60000 < x["deadline_ms"] - x["now"] <= 12 * 60000
         submit(c, em, v["token"], answer_all(x["questions"], right=rd != "mindset"))
     cand = api(c, {"action": "admin_data", "token": tok})["candidates"][0]
-    assert len(json.loads(cand["paper"])) == len(question_bank.APTITUDE) + 20 + 10
+    assert len(json.loads(cand["paper"])) == APT_Q + 20 + 10
     assert [x["result"] for x in cand["stages"] if x["name"] == "Mindset Quiz"] == ["Fixed Mindset with some Growth ideas"]
 
 
@@ -328,7 +329,7 @@ def test_sheet_rows_summary_page_and_no_marks_for_candidate(env):
         submit(c, em, v["token"], answer_all(t["questions"]))
     assert len(rows) == 2
     first, last = rows
-    assert first["aptitude"].endswith(f"/ {len(question_bank.APTITUDE)}") and first["technical"] == "" and first["status"] == "Partly done"
+    assert first["aptitude"].endswith(f"/ {APT_Q}") and first["technical"] == "" and first["status"] == "Partly done"
     assert last["technical"] == "25 / 25 (Electronics)" and last["phone"] == "9876543210" and last["bull_id"] == "BL-77"
     assert last["summary_link"].endswith("/bull-assessment-summary?e=sheet%40example.com")
     for reply in (v, a, t, s):  # the candidate never sees marks
@@ -356,7 +357,7 @@ def test_results_workbook_is_written_and_updated(env, tmp_path):
         ws = load_workbook(out).active
         assert [x.value for x in ws[1]][:5] == ["Updated", "Name", "Phone", "Bull Registered ID", "Email"]
         row = [x.value for x in ws[2]]
-        assert row[1:5] == ["X One", "09876543210", "BL-5", em] and row[5].endswith(f"/ {len(question_bank.APTITUDE)}") and row[8] in (None, "")
+        assert row[1:5] == ["X One", "09876543210", "BL-5", em] and row[5].endswith(f"/ {APT_Q}") and row[8] in (None, "")
         assert ws.cell(row=2, column=12).hyperlink.target.endswith("e=x1%40example.com")
         t = start(c, em, v["token"], round="technical", branch="mechanical")
         submit(c, em, v["token"], answer_all(t["questions"]))
@@ -594,3 +595,19 @@ def test_viewer_cannot_delete_candidate(env):
     r = api(c, {"action": "admin_delete_candidate", "token": vt, "target": "keep@example.com", "reason": "x"})
     assert r["code"] == "forbidden"
     assert len(api(c, {"action": "admin_data", "token": tok})["candidates"]) == 1
+
+
+def test_aptitude_shows_25_random_of_26(env):
+    c, sent = env
+    tok = admin_login(c, sent)
+    open_test(c, sent, tok)
+    assert APT_Q == 25 and len(question_bank.APTITUDE) == 26
+    papers = []
+    for n in range(6):
+        em = f"apt{n}@example.com"
+        v = login(c, sent, em)
+        a = start(c, em, v["token"], round="aptitude")
+        qids = [q["qid"] for q in a["questions"]]
+        assert len(qids) == 25 == len(set(qids)) and all(x.startswith("APT") for x in qids)
+        papers.append(tuple(qids))
+    assert len(set(papers)) > 1  # drawn and ordered at random for each candidate
