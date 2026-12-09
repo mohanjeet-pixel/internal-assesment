@@ -83,6 +83,9 @@ class DB:
     def put_candidate(self, c):
         self._put("candidates", "email", c["email"], c)
 
+    def delete_candidate(self, email):
+        self.c.execute("DELETE FROM candidates WHERE email=?", (email,))
+
     def admin(self, email):
         return self._get("admins", "email", email)
 

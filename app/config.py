@@ -45,6 +45,15 @@ class Config:
     ADMIN_EMAILS = [x.lower() for x in _list("ADMIN_EMAILS")]
     # Anyone with a mail ID in these domains can sign in (OTP to their mailbox) as a read-only Viewer.
     ADMIN_DOMAINS = [x.lower().lstrip("@") for x in (_list("ADMIN_DOMAINS") or ["bullmachine.com"])]
+    # Admin console login with a fixed username and password (no mail needed).
+    # When both are set, the admin page signs in with them and admin OTP login is off,
+    # unless ADMIN_OTP_LOGIN=true. Use a long, unique password and keep .env private.
+    ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "").strip().lower()
+    ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+    ADMIN_OTP_LOGIN = _bool("ADMIN_OTP_LOGIN", not (ADMIN_USERNAME and ADMIN_PASSWORD))
+    # Lock password login for ADMIN_LOCK_MINUTES after ADMIN_MAX_FAILS wrong attempts
+    ADMIN_MAX_FAILS = _int("ADMIN_MAX_FAILS", 10)
+    ADMIN_LOCK_MINUTES = _int("ADMIN_LOCK_MINUTES", 15)
     REQUIRE_CAMERA = _bool("REQUIRE_CAMERA", True)
     # Load 8 sample questions into an empty bank (for testing only)
     SEED_SAMPLE_QUESTIONS = _bool("SEED_SAMPLE_QUESTIONS", False)   # placeholder Aptitude questions

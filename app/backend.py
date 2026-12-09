@@ -20,11 +20,13 @@ Rules implemented here (review with HR before go-live):
   (on the next admin refresh / login attempt) 2 minutes after the deadline.
 """
 import hashlib
+import hmac
 import json
 import logging
 import random
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -204,6 +206,7 @@ class Ctx:
         self.otp_mail = None      # (to, subject, body) sent after commit; failure is reported
         self.later_mail = []      # sent after commit in the background
         self.sheet_rows = []      # result rows pushed to the Google Sheet after commit
+        self.refresh_xlsx = False  # rewrite the results workbook after commit (e.g. after a delete)
 
     def audit(self, actor, action, detail=""):
         self.db.audit(now_ms(), actor, action, detail)
@@ -687,7 +690,57 @@ def a_submit(ctx, b):
 
 
 # ---------------------------------------------------------------- admin flow
+_login_fails = {}  # username -> [fail count, first-fail ms]; per process (Waitress runs one)
+_login_lock = threading.Lock()
+
+
+def _password_login_on():
+    return bool(Config.ADMIN_USERNAME and Config.ADMIN_PASSWORD)
+
+
+def _same(a: str, b: str) -> bool:
+    # Hash first so the comparison time does not depend on the lengths
+    return hmac.compare_digest(hashlib.sha256(a.encode()).digest(), hashlib.sha256(b.encode()).digest())
+
+
+def a_admin_login(ctx, b):
+    """Admin console login with ADMIN_USERNAME / ADMIN_PASSWORD from .env."""
+    if not _password_login_on():
+        return err("auth_mode", "Password login is not set up on the server. Please contact IT.")
+    user = str(b.get("username", "")).strip().lower()[:120]
+    pwd = str(b.get("password", ""))[:256]
+    key = Config.ADMIN_USERNAME
+    window_ms = Config.ADMIN_LOCK_MINUTES * 60000
+    with _login_lock:
+        count, first = _login_fails.get(key, (0, 0))
+        if count and now_ms() - first > window_ms:
+            count, first = 0, 0
+            _login_fails.pop(key, None)
+        if Config.ADMIN_MAX_FAILS > 0 and count >= Config.ADMIN_MAX_FAILS:
+            wait = max(1, (first + window_ms - now_ms()) // 60000)
+            return err("locked", f"Too many wrong attempts. Try again in {wait} minute(s).")
+    if not (_same(user, Config.ADMIN_USERNAME) & _same(pwd, Config.ADMIN_PASSWORD)):
+        with _login_lock:
+            count, first = _login_fails.get(key, (0, 0))
+            _login_fails[key] = (count + 1, first or now_ms())
+        ctx.audit(user or "-", "admin_login_failed", f"ip={ctx.ip}")
+        return err("auth", "Incorrect username or password.")
+    with _login_lock:
+        _login_fails.pop(key, None)
+    # .env is the source of truth for this account: keep it an active Super admin
+    a = ctx.db.admin(key) or {"email": key, "added_by": "ADMIN_USERNAME", "added_ms": now_ms()}
+    a.update(role="Super admin", active=True, removed_by="")
+    ctx.db.put_admin(a)
+    tok = secrets.token_urlsafe(32)
+    ctx.db.sessions_purge(now_ms())
+    ctx.db.session_create(tok, key, now_ms() + ADMIN_SESSION_MS)
+    ctx.audit(key, "admin_login", f"method=password ip={ctx.ip}")
+    return ok(token=tok, email=key)
+
+
 def a_admin_request_otp(ctx, b):
+    if not Config.ADMIN_OTP_LOGIN:
+        return err("auth_mode", "Please sign in with the admin username and password.")
     email = str(b.get("email", "")).strip().lower()
     a = ctx.db.admin(email)
     if not a and EMAIL_RE.match(email) and email.rsplit("@", 1)[-1] in Config.ADMIN_DOMAINS:
@@ -709,6 +762,8 @@ def a_admin_request_otp(ctx, b):
 
 
 def a_admin_verify_otp(ctx, b):
+    if not Config.ADMIN_OTP_LOGIN:
+        return err("auth_mode", "Please sign in with the admin username and password.")
     email = str(b.get("email", "")).strip().lower()
     a = ctx.db.admin(email)
     if not a or a.get("active") is False:
@@ -824,6 +879,23 @@ def a_admin_reset_candidate(ctx, b):
              progress={}, stage_results={})
     ctx.db.put_candidate(c)
     return ok(msg="Re-attempt allowed")
+
+
+def a_admin_delete_candidate(ctx, b):
+    """Delete a candidate entry (for example a trial entry made while testing). Cannot be undone in the
+    console; the whole record is copied into the audit log first, and the database backups keep it too."""
+    c = _target(ctx, b)
+    if not c:
+        return err("target", "Candidate not found.")
+    reason = str(b.get("reason", "")).strip()[:300]
+    if not reason:
+        return err("reason", "Enter a reason for deleting this entry.")
+    snapshot = {k: v for k, v in c.items() if k not in _HIDDEN_CAND or k in ("stage_results", "grades")}
+    ctx.audit(ctx.me, "admin_delete_candidate",
+              f"{c['email']} reason={reason} record={json.dumps(snapshot, ensure_ascii=False)}")
+    ctx.db.delete_candidate(c["email"])
+    ctx.refresh_xlsx = True
+    return ok(msg=f"Entry for {c['email']} deleted")
 
 
 def a_admin_toggle_question(ctx, b):
@@ -1046,10 +1118,12 @@ PUBLIC = {
     "config": a_config, "login": a_login, "camera_ok": a_camera_ok,
     "start_stage": a_start_stage, "save": a_save, "submit": a_submit,
     "admin_request_otp": a_admin_request_otp, "admin_verify_otp": a_admin_verify_otp,
+    "admin_login": a_admin_login,
 }
 ADMIN = {
     "admin_data": a_admin_data, "admin_summary": a_admin_summary, "admin_grade": a_admin_grade,
     "admin_set_shortlist": a_admin_set_shortlist, "admin_reset_candidate": a_admin_reset_candidate,
+    "admin_delete_candidate": a_admin_delete_candidate,
     "admin_toggle_question": a_admin_toggle_question, "admin_upload_questions": a_admin_upload_questions,
     "admin_save_settings": a_admin_save_settings, "admin_add_admin": a_admin_add_admin,
     "admin_remove_admin": a_admin_remove_admin,
@@ -1089,7 +1163,7 @@ def handle(payload, ip: str, ua: str):
         mailer.send_async(*m)
     for row in ctx.sheet_rows:
         sheets.push_async(row)
-    if ctx.sheet_rows:
+    if ctx.sheet_rows or ctx.refresh_xlsx:
         sheets.export_async()
     return reply, 200
 

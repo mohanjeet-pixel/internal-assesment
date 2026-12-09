@@ -153,6 +153,9 @@ Open http://127.0.0.1:8000/bull-assessment-admin, log in as `admin@bull.local` w
 | `BACKEND` | `local` | `n8n` forwards to the n8n workflow |
 | `DATA_DIR` | `./data` | Database and backups |
 | `ADMIN_EMAILS` | blank | First admins, created at first start |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | blank | Admin console sign-in with a fixed username and password (Super admin, no mail needed). When both are set, admin OTP login is off |
+| `ADMIN_OTP_LOGIN` | off when a password is set | `true` keeps admin OTP login as well |
+| `ADMIN_MAX_FAILS` / `ADMIN_LOCK_MINUTES` | `10` / `15` | Wrong password attempts before the login is locked, and for how long |
 | `SMTP_HOST` / `PORT` / `SSL` / `STARTTLS` / `USER` / `PASSWORD` / `FROM` / `FROM_NAME` | | Mail server. Without it, OTP requests return "Mail is not configured" |
 | `SEND_CONFIRMATION_MAIL` | `true` | Mail the candidate after submission (no score is included) |
 | `SEED_SAMPLE_QUESTIONS` | `false` | 8 sample questions in an empty bank, for testing |

@@ -35,6 +35,9 @@ def env(tmp_path):
          mock.patch.object(Config, "SEED_SAMPLE_QUESTIONS", True), \
          mock.patch.object(Config, "DEV_FIXED_OTP", ""), \
          mock.patch.object(Config, "OTP_LIMIT_PER_WINDOW", 0), \
+         mock.patch.object(Config, "ADMIN_USERNAME", ""), \
+         mock.patch.object(Config, "ADMIN_PASSWORD", ""), \
+         mock.patch.object(Config, "ADMIN_OTP_LOGIN", True), \
          mock.patch.object(Config, "SHEET_WEBHOOK_URL", ""), \
          mock.patch.object(Config, "RESULTS_XLSX", ""), \
          mock.patch.object(mailer, "send", side_effect=fake_send), \
@@ -172,7 +175,7 @@ def test_four_tests_any_order_then_thank_you(env):
     submit(c, em, t, answer_all(te["questions"]))
 
     a = start(c, em, t, round="aptitude")
-    assert a["stage"]["name"] == "Aptitude" and len(a["questions"]) == 5
+    assert a["stage"]["name"] == "Aptitude" and len(a["questions"]) == len(question_bank.APTITUDE)
     ans = answer_all(a["questions"])
     assert api(c, {"action": "save", "email": em, "token": t, "answers": ans, "violations": 1,
                    "events": [{"t": 1, "type": "tab_hidden", "d": "x"}]})["ok"]
@@ -191,8 +194,8 @@ def test_four_tests_any_order_then_thank_you(env):
     assert cand["status"] == "submitted" and cand["violations"] == 1 and "stage_results" not in cand
     assert sorted(x["name"] for x in cand["stages"]) == ["Aptitude", "Engineering GK Quiz", "Mechanical", "Mindset Quiz"]
     assert cand["mindset_score"] == 30 and cand["mindset_result"] == "Fixed Mindset with some Growth ideas"
-    assert cand["max_score"] == 5 + 25 + 25  # Mindset has no marks and is left out of the score
-    assert len(json.loads(cand["answers"])) == 5 + 20 + 25 + 25 and len(json.loads(cand["paper"])) == 75
+    assert cand["max_score"] == len(question_bank.APTITUDE) + 25 + 25  # Mindset has no marks and is left out of the score
+    assert len(json.loads(cand["answers"])) == len(question_bank.APTITUDE) + 20 + 25 + 25 and len(json.loads(cand["paper"])) == len(question_bank.APTITUDE) + 20 + 25 + 25
     assert {"login", "start_stage", "submit_stage", "resume"} <= {a["action"] for a in api(
         c, {"action": "admin_data", "token": tok})["audit"]}
     assert api(c, {"action": "admin_reset_candidate", "token": tok, "target": em, "reason": "t"})["ok"]
@@ -306,7 +309,7 @@ def test_admin_settings_form_keys_and_scorecard_paper(env):
             assert len(x["questions"]) == 10 and 11 * 60000 < x["deadline_ms"] - x["now"] <= 12 * 60000
         submit(c, em, v["token"], answer_all(x["questions"], right=rd != "mindset"))
     cand = api(c, {"action": "admin_data", "token": tok})["candidates"][0]
-    assert len(json.loads(cand["paper"])) == 5 + 20 + 10
+    assert len(json.loads(cand["paper"])) == len(question_bank.APTITUDE) + 20 + 10
     assert [x["result"] for x in cand["stages"] if x["name"] == "Mindset Quiz"] == ["Fixed Mindset with some Growth ideas"]
 
 
@@ -325,7 +328,7 @@ def test_sheet_rows_summary_page_and_no_marks_for_candidate(env):
         submit(c, em, v["token"], answer_all(t["questions"]))
     assert len(rows) == 2
     first, last = rows
-    assert first["aptitude"].endswith("/ 5") and first["technical"] == "" and first["status"] == "Partly done"
+    assert first["aptitude"].endswith(f"/ {len(question_bank.APTITUDE)}") and first["technical"] == "" and first["status"] == "Partly done"
     assert last["technical"] == "25 / 25 (Electronics)" and last["phone"] == "9876543210" and last["bull_id"] == "BL-77"
     assert last["summary_link"].endswith("/bull-assessment-summary?e=sheet%40example.com")
     for reply in (v, a, t, s):  # the candidate never sees marks
@@ -353,7 +356,7 @@ def test_results_workbook_is_written_and_updated(env, tmp_path):
         ws = load_workbook(out).active
         assert [x.value for x in ws[1]][:5] == ["Updated", "Name", "Phone", "Bull Registered ID", "Email"]
         row = [x.value for x in ws[2]]
-        assert row[1:5] == ["X One", "09876543210", "BL-5", em] and row[5].endswith("/ 5") and row[8] in (None, "")
+        assert row[1:5] == ["X One", "09876543210", "BL-5", em] and row[5].endswith(f"/ {len(question_bank.APTITUDE)}") and row[8] in (None, "")
         assert ws.cell(row=2, column=12).hyperlink.target.endswith("e=x1%40example.com")
         t = start(c, em, v["token"], round="technical", branch="mechanical")
         submit(c, em, v["token"], answer_all(t["questions"]))
@@ -487,3 +490,107 @@ def test_department_locked_after_choice(env):
     v2 = login(c, sent, em)
     r = start(c, em, v2["token"], round="technical", branch="electrical")
     assert not r["ok"]
+
+
+# ------------------------------------------------------------- password login
+@pytest.fixture
+def pw(env):
+    backend._login_fails.clear()
+    with mock.patch.object(Config, "ADMIN_USERNAME", "hradmin"), \
+         mock.patch.object(Config, "ADMIN_PASSWORD", "S3cret-Pass!"), \
+         mock.patch.object(Config, "ADMIN_OTP_LOGIN", False), \
+         mock.patch.object(Config, "ADMIN_MAX_FAILS", 3):
+        yield env
+
+
+def test_password_login_gives_super_admin_session(pw):
+    c, _ = pw
+    r = api(c, {"action": "admin_login", "username": " HRAdmin ", "password": "S3cret-Pass!"})
+    assert r["ok"] and r["email"] == "hradmin"
+    d = api(c, {"action": "admin_save_settings", "token": r["token"], "settings": {"accepting": True}})
+    assert d["ok"], d  # Super admin: write actions allowed
+
+
+def test_password_login_rejects_wrong_and_locks(pw):
+    c, _ = pw
+    for _ in range(3):
+        r = api(c, {"action": "admin_login", "username": "hradmin", "password": "wrong"})
+        assert not r["ok"] and r["code"] == "auth"
+    r = api(c, {"action": "admin_login", "username": "hradmin", "password": "S3cret-Pass!"})
+    assert r["code"] == "locked"
+
+
+def test_otp_login_off_when_password_set(pw):
+    c, _ = pw
+    assert api(c, {"action": "admin_request_otp", "email": ADMIN})["code"] == "auth_mode"
+    assert api(c, {"action": "admin_verify_otp", "email": ADMIN, "otp": "000000"})["code"] == "auth_mode"
+
+
+def test_password_login_not_configured(env):
+    c, _ = env
+    r = api(c, {"action": "admin_login", "username": "x", "password": "y"})
+    assert r["code"] == "auth_mode"
+
+
+def test_aptitude_bank_from_hr_paper():
+    apt = [q for q in question_bank.build_bank() if q["section"] == "Aptitude"]
+    assert len(apt) == 26 and all(q["updated_by"] == question_bank.APT_SOURCE for q in apt)
+    by = {q["qid"]: q for q in apt}
+    for qid in ("APT005", "APT006", "APT007", "APT009", "APT013"):  # figure questions carry their picture
+        assert by[qid]["image"].startswith("data:image/png;base64,")
+    assert all(o["img"].startswith("data:image/png") for o in by["APT006"]["options"])
+    assert by["APT017"]["options"][2]["t"] == "5247" and by["APT017"]["answer"] == "C"  # corrected key
+    assert not by["APT007"]["shuffle_opts"]  # letters refer to the figure
+
+
+def test_load_bank_replaces_old_placeholders_only(env):
+    with store.transaction(write=True) as db:
+        old = question_bank._q("APT001", "Aptitude", "x", "single", "old sample", ["1", "2"], "A", True, "sample")
+        mine = question_bank._q("APT002", "Aptitude", "x", "single", "edited by admin", ["1", "2"], "A", True,
+                                "hr@example.com")
+        db.put_question(old)
+        db.put_question(mine)
+        question_bank.load_bank(db)
+        assert db.question("APT001")["updated_by"] == question_bank.APT_SOURCE
+        assert db.question("APT002")["question"] == "edited by admin"
+
+
+# ------------------------------------------------------------- delete entry
+def test_admin_delete_candidate(env):
+    from app import sheets
+    c, sent = env
+    tok = admin_login(c, sent)
+    open_test(c, sent, tok)
+    em = "trial@example.com"
+    v = login(c, sent, em)
+    a = start(c, em, v["token"], round="aptitude")
+    submit(c, em, v["token"], answer_all(a["questions"]))
+    assert [x["email"] for x in api(c, {"action": "admin_data", "token": tok})["candidates"]] == [em]
+
+    r = api(c, {"action": "admin_delete_candidate", "token": tok, "target": em, "reason": " "})
+    assert not r["ok"] and r["code"] == "reason"  # a reason is required
+    with mock.patch.object(sheets, "export_async") as exp:
+        r = api(c, {"action": "admin_delete_candidate", "token": tok, "target": em, "reason": "trial entry"})
+        assert r["ok"] and exp.called  # results workbook is rewritten without the entry
+    d = api(c, {"action": "admin_data", "token": tok})
+    assert d["candidates"] == []
+    with store.transaction(write=False) as db:
+        rows = db.c.execute("SELECT detail FROM audit WHERE action='admin_delete_candidate'").fetchall()
+    assert len(rows) == 1 and em in rows[0][0] and "trial entry" in rows[0][0] and "otp_hash" not in rows[0][0]
+    again = api(c, {"action": "admin_delete_candidate", "token": tok, "target": em, "reason": "x"})
+    assert again["code"] == "target"
+    # the same mail ID can register again as a new candidate
+    assert login(c, sent, em)["ok"]
+
+
+def test_viewer_cannot_delete_candidate(env):
+    c, sent = env
+    tok = admin_login(c, sent)
+    open_test(c, sent, tok)
+    login(c, sent, "keep@example.com")
+    vw = "viewer@bullmachine.com"
+    api(c, {"action": "admin_request_otp", "email": vw})
+    vt = api(c, {"action": "admin_verify_otp", "email": vw, "otp": last_otp(sent, vw)})["token"]
+    r = api(c, {"action": "admin_delete_candidate", "token": vt, "target": "keep@example.com", "reason": "x"})
+    assert r["code"] == "forbidden"
+    assert len(api(c, {"action": "admin_data", "token": tok})["candidates"]) == 1

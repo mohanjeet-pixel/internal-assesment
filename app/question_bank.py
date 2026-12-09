@@ -3,9 +3,13 @@
 Sources: Mechanical_Assessment_QA_Master, Electrical_Assessment_QA_Master,
 Electronics_Assessment_Bull_Machines, Bull_Mindset_Quiz_Answer_Key, GK_Quiz_Answer_Key.
 
-Aptitude: no source paper was supplied. Five sample questions are loaded as
-PLACEHOLDERS (updated_by = "sample") so the flow can be tested. Replace them
-with the real Aptitude paper through the admin console (Excel upload, section = Aptitude).
+Aptitude: "Apti Answer.docx" (26 questions, APT001-APT026). Figures extracted from the
+document are in app/question_images/aptitude/ and embedded as data URIs.
+  Key corrected: Q17 GATE -> 5247 is option C (source key B). HR to confirm.
+  Kept as in the source: Q18 options A and D are both "5 km". HR to confirm.
+  Edits: superscript degrees restored (600 -> 60°, 300 -> 30°); the √3 in Q12, an image in the
+  source, written as text; "How for" -> "How far"; "head at" -> "held at"; stray "2)" in Q26
+  removed; Q8 reworded for clarity (same meaning and key); "degree Celsius" -> "°C".
 
 Text corrections made while transcribing (spelling only, no change of meaning or key):
   GK: "Charles Babage" -> "Charles Babbage"; "Rudolf Diese" -> "Rudolf Diesel";
@@ -13,8 +17,10 @@ Text corrections made while transcribing (spelling only, no change of meaning or
       Q10 option grammar ("Forces converge ...").
   Mindset 14: "feed back" -> "feedback".
 """
+import base64
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 
 SEC_APT = "Aptitude"
 SEC_MIND = "Mindset"
@@ -346,22 +352,89 @@ MINDSET = [
 MINDSET_BANDS = [(45, "Strong Growth Mindset"), (34, "Growth Mindset with some Fixed ideas"),
                  (21, "Fixed Mindset with some Growth ideas"), (0, "Strong Fixed Mindset")]
 
-# PLACEHOLDER aptitude questions (no source paper supplied): replace via admin upload.
-APTITUDE_SAMPLE = [
-    ("Percentages", "single", "What is 20% of 150?", ["25", "30", "35", "40"], "B"),
-    ("Mensuration", "numeric", "Area of a circle of radius 7 cm, in cm² (use pi = 22/7)?", [], "154|0.5"),
-    ("Series", "single", "Next number in the series 2, 6, 12, 20, 30, ?", ["40", "42", "44", "36"], "B"),
-    ("Coding", "single", "If CAT is coded as DBU, how is DOG coded?", ["EPH", "EPG", "DPH", "FQI"], "A"),
-    ("Time and work", "numeric",
-     "A can finish a job in 10 days and B in 15 days. Working together, in how many days?", [], "6"),
+# Aptitude paper. Source: "Apti Answer.docx" (HR). Figures are in app/question_images/aptitude/.
+# (topic, question, options A-.., key, question image file or None, shuffle options)
+# An option written as "img:<file>" is a picture option.
+APTITUDE = [
+    ("Averages", "The average temperature for Monday, Tuesday and Wednesday was 40 °C. The average for Tuesday, "
+     "Wednesday and Thursday was 41 °C, and that for Thursday being 45 °C. What was the temperature on Monday?",
+     ["42 °C", "50 °C", "45 °C", "40 °C"], "A", None, True),
+    ("Averages", "A batsman has a certain average of runs for 16 innings. In the 17th innings, he makes a score of "
+     "85 runs, thereby increasing the average by 3. What is the average before the 17th innings?",
+     ["30", "32", "34", "35"], "C", None, True),
+    ("Calendar", "If 3rd December 2000 was Sunday, what day was 3rd January 2001?",
+     ["Friday", "Thursday", "Wednesday", "Sunday"], "C", None, True),
+    ("Coding-decoding", "In a code, CORNER is written as GSVRIV. How can CENTRAL be written in that code?",
+     ["DFOUSBM", "GIRXVEP", "GNFJKER", "None of these"], "B", None, False),
+    ("Counting figures", "Find the number of triangles in the given figure.",
+     ["36", "40", "28", "32"], "A", "apt05_q.png", True),
+    ("Figure series", "Select the figure that will come next in the following series.",
+     ["img:apt06_a.png", "img:apt06_b.png", "img:apt06_c.png", "img:apt06_d.png"], "D", "apt06_q.png", True),
+    # Options are the letters printed under the figure, so their order is fixed.
+    ("Odd one out", "Find the odd one out.", ["A", "B", "C", "D"], "D", "apt07_q.png", False),
+    ("Cubes", "A big cube is made of small cubes. After its surface is coloured, 24 small cubes have exactly two "
+     "coloured faces. How many small cubes are there in the big cube?",
+     ["64", "24", "125", "343"], "A", None, True),
+    ("Pattern completion", "Select the option figure which, when placed in the blank space of the problem figure, "
+     "would complete the pattern.",
+     ["img:apt09_a.png", "img:apt09_b.png", "img:apt09_c.png", "img:apt09_d.png"], "D", "apt09_q.png", True),
+    ("Fractions", "Which of the following fractions is the smallest?  7/6, 7/9, 4/5, 5/7",
+     ["7/6", "7/9", "4/5", "5/7"], "D", None, True),
+    ("Heights and distances", "The top of a 15-metre-high tower makes an angle of elevation of 60° with the bottom "
+     "of an electric pole and an angle of elevation of 30° with the top of the pole. What is the height of the "
+     "electric pole?", ["5 metres", "8 metres", "10 metres", "12 metres", "None of these"], "C", None, False),
+    ("Heights and distances", "The angle of elevation of the sun, when the length of the shadow of a tree is √3 "
+     "times the height of the tree, is:", ["30°", "45°", "60°", "90°"], "A", None, True),
+    ("Mirror images", "Select the correct mirror image of the given combination when the mirror is held at the "
+     "right side (PQ) of the image.",
+     ["img:apt13_a.png", "img:apt13_b.png", "img:apt13_c.png", "img:apt13_d.png"], "B", "apt13_q.png", True),
+    ("General science", "Which of the following is the closest layer to the Earth's surface in which all weather "
+     "occurs?", ["Mesosphere", "Troposphere", "Ionosphere", "Stratosphere"], "B", None, True),
+    ("Number analogy", "Select the option that is related to the fifth number in the same way as the second number "
+     "is related to the first number and the fourth number is related to the third number.  "
+     "52 : 5 :: 100 : 7 :: 164 : ?", ["7", "8", "11", "9"], "D", None, True),
+    ("Number series", "Select the term that will come in the place of ?  7, 11, 19, 31, ?, 67",
+     ["43", "47", "51", "45"], "B", None, True),
+    # KEY CORRECTED: the source key is B (5724). From GIVE = 5137 and BAT = 924: G=5, A=2, T=4, E=7,
+    # so GATE = 5247, which is option C. HR to confirm.
+    ("Coding-decoding", "If 'GIVE' is coded as 5137 and 'BAT' is coded as 924, how is 'GATE' coded?",
+     ["5427", "5724", "5247", "2547"], "C", None, True),
+    # Source options A and D are both "5 km" (kept as in the source; the key, 3 km, is not affected). HR to confirm.
+    ("Boats and streams", "A man rows at 5 km/h in still water. If the river is running at 1 km/h, it takes him "
+     "75 minutes to row to a place and back. How far is the place?",
+     ["5 km", "3 km", "4 km", "5 km"], "B", None, False),
+    ("Fractions", "A fraction between 2/5 and 4/9 is:", ["3/7", "2/3", "4/5", "1/2"], "A", None, True),
+    ("Time and work", "Shyam can work at thrice the speed of Naresh. If together they can complete a work in "
+     "32 days, in how many days can Naresh alone complete it?", ["120", "128", "124", "144"], "B", None, True),
+    ("Coding-decoding", "If PEOPLE is coded as PLPOEE, how is TREND coded?",
+     ["TNERD", "DNERT", "NDETR", "TRDNE"], "A", None, True),
+    ("Mensuration", "By increasing the radius of a sphere by 50 percent, by how much will the area of its surface "
+     "increase?", ["100%", "125%", "150%", "None of these"], "B", None, False),
+    ("Boats and streams", "A man can row a boat at a speed of 20 km/h in still water. If the speed of the stream "
+     "is 5 km/h, in what time can he row a distance of 75 km downstream?",
+     ["1.5 hours", "2 hours", "2.5 hours", "3 hours"], "D", None, True),
+    ("Clocks", "An accurate clock shows 8 o'clock in the morning. Through how many degrees will the hour hand turn "
+     "when the clock shows 3 o'clock in the afternoon?", ["200°", "190°", "185°", "210°"], "D", None, True),
+    ("Number series", "Look at the series 46, 44, 40, 38, 34, ... Which number should come next?",
+     ["36", "32", "31", "30"], "B", None, True),
+    ("Partnership", "A, B and C are partners. They have invested Rs. 35000, Rs. 25000 and Rs. 10000 respectively "
+     "for the same period. If the total profit is Rs. 18000, find the share of A.",
+     ["Rs. 9500", "Rs. 8000", "Rs. 9000", "Rs. 8500"], "C", None, True),
 ]
+APT_SOURCE = "HR master (Apti Answer.docx)"
+_IMG_DIR = Path(__file__).resolve().parent / "question_images" / "aptitude"
+
+
+def _img(name):
+    """Figure file -> data URI (the pages show question and option images from data: or https: links)."""
+    return "data:image/png;base64," + base64.b64encode((_IMG_DIR / name).read_bytes()).decode()
 
 # Options that refer to other options or to the whole list must keep their order.
 _ORDER_BOUND = re.compile(r"(all|none) of the (above|these)|all these|both [a-d] and|cannot be established", re.I)
 
 
 def _opts(texts):
-    return [{"t": t, "img": ""} for t in texts]
+    return [{"t": "", "img": _img(t[4:])} if t.startswith("img:") else {"t": t, "img": ""} for t in texts]
 
 
 def _q(qid, section, topic, qtype, text, options, answer, shuffle, by):
@@ -381,11 +454,12 @@ def _mcq(prefix, section, rows, by="HR master (PDF)"):
 
 def build_bank(include_samples=True):
     """All questions as documents ready for db.put_question().
-    include_samples adds the PLACEHOLDER aptitude questions (no real Aptitude paper was supplied)."""
+    include_samples is kept for compatibility: the real Aptitude paper replaced the placeholders."""
     bank = []
-    if include_samples:
-        bank += [_q(f"APT{i:03d}", SEC_APT, topic, qt, text, opts, key, qt == "single", "sample")
-                 for i, (topic, qt, text, opts, key) in enumerate(APTITUDE_SAMPLE, 1)]
+    for i, (topic, text, opts, key, image, shuffle) in enumerate(APTITUDE, 1):
+        q = _q(f"APT{i:03d}", SEC_APT, topic, "single", text, opts, key, shuffle, APT_SOURCE)
+        q["image"] = _img(image) if image else ""
+        bank.append(q)
     for i, (text, direction, topic) in enumerate(MINDSET, 1):
         pts = "0,1,2,3" if direction == "fixed" else "3,2,1,0"
         bank.append(_q(f"MIND{i:03d}", SEC_MIND, f"{topic} - {direction}", "scale", text,
@@ -400,11 +474,14 @@ def build_bank(include_samples=True):
 
 
 def load_bank(db, include_samples=True, replace_samples=False):
-    """Insert missing questions. With replace_samples, deactivate old generic sample questions (Q001..)."""
+    """Insert missing questions, and overwrite old placeholder questions (updated_by = "sample") that share a
+    qid with a real one (APT001-APT005). Questions an admin uploaded or edited are never overwritten.
+    With replace_samples, deactivate old generic sample questions (Q001..)."""
     have = {q["qid"]: q for q in db.questions()}
     added = 0
     for q in build_bank(include_samples):
-        if q["qid"] not in have:
+        old = have.get(q["qid"])
+        if old is None or (old.get("updated_by") == "sample" and q["updated_by"] != "sample"):
             db.put_question(q)
             added += 1
     if replace_samples:
